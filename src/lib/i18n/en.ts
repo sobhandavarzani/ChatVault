@@ -91,6 +91,12 @@ export const en = {
   updated: 'Updated',
   created: 'Created',
   model: 'Model',
+  syncCurrentChat: 'Sync This Chat',
+  syncRecentChats: 'Sync Recent (20)',
+  syncing: 'Syncing...',
+  syncedCountMsg: (n: number) => `Synced ${n} conversation(s)`,
+  syncFailedMsg: 'Could not sync. Open a chat on chatgpt.com and try again.',
+  openChatGptHint: 'Open chatgpt.com to sync chats',
 };
 
 export type TranslationDictionary = typeof en;

@@ -41,8 +41,8 @@ ChatVault makes **zero external network requests** and includes **zero analytics
 | `storage` | Persists lightweight extension state. |
 | `alarms` | Powers optional user-configured daily/weekly automatic ZIP backups. |
 | `downloads` | Saves scheduled ZIP backups to your local Downloads folder. |
-| `activeTab` | Detects the currently open `chatgpt.com/c/<id>` chat only when you click the extension popup, enabling one-click current-chat export. |
-| Content script match (`https://chatgpt.com/*`, `https://chat.openai.com/*`) | Scoped exclusively to ChatGPT domains so no other website is ever touched. |
+| `activeTab` | Detects the currently open `chatgpt.com/c/<id>` chat only when you click the extension popup, enabling one-click current-chat sync & export. |
+| `scripting` + Host permission (`https://chatgpt.com/*`, `https://chat.openai.com/*`) | Automatically attaches to already-open ChatGPT tabs on install/update and powers the one-click Sync buttons. Scoped strictly to ChatGPT domains — no other website is ever touched. |
 
 ---
 

@@ -32,6 +32,13 @@ describe('classifyChatGptEndpoint', () => {
       kind: 'conversation_patch',
       conversationId: '67b12345-1234-5678-90ab-abcdef123456',
     });
+
+    expect(
+      classifyChatGptEndpoint('https://chatgpt.com/backend-api/conversation/gen_title/67b12345-1234-5678-90ab-abcdef123456', 'POST')
+    ).toEqual({
+      kind: 'conversation_gen_title',
+      conversationId: '67b12345-1234-5678-90ab-abcdef123456',
+    });
   });
 
   it('ignores unrelated endpoints', () => {
@@ -185,5 +192,51 @@ describe('parseConversationStreamTurn', () => {
     expect(turn!.assistantMessage?.id).toBe('a-delta-1');
     expect(turn!.assistantMessage?.content).toBe('Dexie.js is a minimalist wrapper for IndexedDB.');
     expect(turn!.modelSlug).toBe('o3');
+  });
+
+  it('prefers visible assistant text over reasoning thoughts in multi-message delta streams', () => {
+    const reqBody = JSON.stringify({
+      conversation_id: 'conv-reasoning',
+      parent_message_id: 'root-r',
+      model: 'o3',
+      messages: [
+        {
+          id: 'u-r1',
+          author: { role: 'user' },
+          content: { content_type: 'text', parts: ['2+2?'] },
+        },
+      ],
+    });
+
+    const sse = [
+      'event: delta_encoding',
+      'data: "v1"',
+      '',
+      'event: delta',
+      'data: {"p": "", "o": "add", "v": {"conversation_id": "conv-reasoning", "message": {"id": "a-thought", "author": {"role": "assistant"}, "content": {"content_type": "thoughts", "parts": ["Thinking..."]}}}}',
+      '',
+      'event: delta',
+      'data: {"p": "/message/status", "o": "replace", "v": "finished_successfully"}',
+      '',
+      'event: delta',
+      'data: {"p": "", "o": "add", "v": {"conversation_id": "conv-reasoning", "message": {"id": "a-final", "author": {"role": "assistant"}, "content": {"content_type": "text", "parts": [""]}, "metadata": {"model_slug": "o3"}}}}',
+      '',
+      'event: delta',
+      'data: {"p": "/message/content/parts/0", "o": "append", "v": "The answer is "}',
+      '',
+      'event: delta',
+      'data: {"p": "/message/status", "o": "replace", "v": "in_progress"}',
+      '',
+      'event: delta',
+      'data: {"v": "4."}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n');
+
+    const turn = parseConversationStreamTurn(reqBody, sse);
+    expect(turn).not.toBeNull();
+    expect(turn!.assistantMessage?.id).toBe('a-final');
+    expect(turn!.assistantMessage?.content).toBe('The answer is 4.');
   });
 });

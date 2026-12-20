@@ -11,6 +11,7 @@ import {
   MessageSquare,
   Pause,
   Play,
+  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import {
@@ -34,7 +35,11 @@ export default function PopupApp() {
   const { settings, locale, t, setLocale } = useAppSettings();
   const [exportingZip, setExportingZip] = useState(false);
   const [exportToast, setExportToast] = useState<string | null>(null);
+  const [activeTabId, setActiveTabId] = useState<number | null>(null);
+  const [isChatGptTab, setIsChatGptTab] = useState(false);
   const [activeTabConvId, setActiveTabConvId] = useState<string | null>(null);
+  const [syncingMode, setSyncingMode] = useState<'current' | 'recent' | null>(null);
+  const [syncFeedback, setSyncFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const stats = useLiveQuery(async () => {
     const [conversationCount, messageCount, recent] = await Promise.all([
@@ -51,13 +56,15 @@ export default function PopupApp() {
   }, [activeTabConvId]);
 
   useEffect(() => {
-    // Detect if the user currently has a ChatGPT conversation tab open
     browser.tabs
       .query({ active: true, currentWindow: true })
       .then((tabs) => {
-        const url = tabs[0]?.url;
-        if (!url) return;
-        const match = url.match(/chatgpt\.com\/(?:g\/[^/]+\/)?c\/([0-9a-f-]{8,})/i);
+        const tab = tabs[0];
+        if (!tab?.url) return;
+        const onChatGpt = /^https:\/\/(?:chatgpt\.com|chat\.openai\.com)\//i.test(tab.url);
+        setIsChatGptTab(onChatGpt);
+        setActiveTabId(tab.id ?? null);
+        const match = tab.url.match(/\/(?:g\/[^/]+\/)?c\/([0-9a-zA-Z_-]{8,})/i);
         if (match) {
           setActiveTabConvId(match[1]);
         }
@@ -69,6 +76,29 @@ export default function PopupApp() {
     const base = browser.runtime.getURL('/dashboard.html');
     const url = conversationId ? `${base}#chat=${encodeURIComponent(conversationId)}` : base;
     void browser.tabs.create({ url });
+  };
+
+  const handleSync = async (mode: 'current' | 'recent') => {
+    if (!activeTabId || syncingMode) return;
+    setSyncingMode(mode);
+    setSyncFeedback(null);
+    try {
+      const res = (await browser.runtime.sendMessage({
+        type: 'SYNC_TAB_CHAT',
+        payload: { tabId: activeTabId, mode, limit: mode === 'recent' ? 20 : undefined },
+      })) as { ok?: boolean; syncedCount?: number } | undefined;
+
+      if (res?.ok && (res.syncedCount ?? 0) > 0) {
+        setSyncFeedback({ ok: true, text: t.syncedCountMsg(res.syncedCount ?? 1) });
+      } else {
+        setSyncFeedback({ ok: false, text: t.syncFailedMsg });
+      }
+    } catch {
+      setSyncFeedback({ ok: false, text: t.syncFailedMsg });
+    } finally {
+      setSyncingMode(null);
+      setTimeout(() => setSyncFeedback(null), 4000);
+    }
   };
 
   const handleDownloadAllZip = async () => {
@@ -108,7 +138,7 @@ export default function PopupApp() {
   };
 
   return (
-    <div className="flex min-h-[420px] flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <div className="flex min-h-[440px] flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
       {/* Header */}
       <header className="flex items-center justify-between border-b border-zinc-200 bg-white px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900">
         <div className="flex items-center gap-2.5">
@@ -195,7 +225,10 @@ export default function PopupApp() {
 
           <div className="mt-2.5 flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
             <span>
-              {t.lastSync}: <strong className="text-zinc-700 dark:text-zinc-200">{formatRelativeTime(settings.lastSyncAt, t)}</strong>
+              {t.lastSync}:{' '}
+              <strong className="text-zinc-700 dark:text-zinc-200">
+                {formatRelativeTime(settings.lastSyncAt, t)}
+              </strong>
             </span>
             <span className="text-emerald-600 dark:text-emerald-400">
               {t.localFirstBadge}
@@ -203,36 +236,83 @@ export default function PopupApp() {
           </div>
         </section>
 
-        {/* Active ChatGPT Tab Quick Export */}
-        {currentTabConversation && (
+        {/* On-Demand Sync Controls when on chatgpt.com */}
+        {isChatGptTab && (
           <section className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3">
-            <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-              {t.currentChatDetected}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                {t.currentChatDetected}
+              </span>
             </div>
-            <div
-              dir={detectTextDirection(currentTabConversation.title)}
-              className="mt-0.5 truncate text-xs font-bold"
-            >
-              {currentTabConversation.title}
-            </div>
+
+            {currentTabConversation && (
+              <div
+                dir={detectTextDirection(currentTabConversation.title)}
+                className="mt-0.5 truncate text-xs font-bold"
+              >
+                {currentTabConversation.title}
+              </div>
+            )}
+
             <div className="mt-2 grid grid-cols-2 gap-1.5">
+              {activeTabConvId && (
+                <button
+                  type="button"
+                  disabled={syncingMode !== null}
+                  onClick={() => handleSync('current')}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${syncingMode === 'current' ? 'animate-spin' : ''}`}
+                  />
+                  <span>{syncingMode === 'current' ? t.syncing : t.syncCurrentChat}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => handleExportCurrent('md')}
-                className="inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-500/30 bg-white px-2 py-1.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:bg-zinc-900 dark:text-emerald-300 dark:hover:bg-zinc-800"
+                disabled={syncingMode !== null}
+                onClick={() => handleSync('recent')}
+                className={`${activeTabConvId ? '' : 'col-span-2'} inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-500/35 bg-white px-2 py-1.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-50 disabled:opacity-60 dark:bg-zinc-900 dark:text-emerald-300 dark:hover:bg-zinc-800`}
               >
-                <FileText className="h-3.5 w-3.5" />
-                <span>Markdown</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleExportCurrent('json')}
-                className="inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-500/30 bg-white px-2 py-1.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:bg-zinc-900 dark:text-emerald-300 dark:hover:bg-zinc-800"
-              >
-                <FileJson className="h-3.5 w-3.5" />
-                <span>JSON</span>
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${syncingMode === 'recent' ? 'animate-spin' : ''}`}
+                />
+                <span>{syncingMode === 'recent' ? t.syncing : t.syncRecentChats}</span>
               </button>
             </div>
+
+            {syncFeedback && (
+              <p
+                className={`mt-2 text-[11px] font-medium ${
+                  syncFeedback.ok
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-rose-600 dark:text-rose-400'
+                }`}
+              >
+                {syncFeedback.text}
+              </p>
+            )}
+
+            {currentTabConversation && (
+              <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-emerald-500/15 pt-2">
+                <button
+                  type="button"
+                  onClick={() => handleExportCurrent('md')}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-500/30 bg-white px-2 py-1 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:bg-zinc-900 dark:text-emerald-300 dark:hover:bg-zinc-800"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>Markdown</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportCurrent('json')}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-500/30 bg-white px-2 py-1 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:bg-zinc-900 dark:text-emerald-300 dark:hover:bg-zinc-800"
+                >
+                  <FileJson className="h-3.5 w-3.5" />
+                  <span>JSON</span>
+                </button>
+              </div>
+            )}
           </section>
         )}
 
@@ -245,7 +325,7 @@ export default function PopupApp() {
           </div>
 
           {!stats || stats.recent.length === 0 ? (
-            <div className="py-5 text-center">
+            <div className="py-4 text-center">
               <MessageSquare className="mx-auto h-6 w-6 text-zinc-300 dark:text-zinc-700" />
               <p className="mt-1.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
                 {t.noChatsYet}

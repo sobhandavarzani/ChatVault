@@ -15,7 +15,8 @@ export default defineConfig({
     short_name: 'ChatVault',
     description:
       'Local-first, zero-telemetry real-time backup for ChatGPT conversations with offline viewer, full-text search, and context handoff.',
-    permissions: ['storage', 'alarms', 'downloads', 'activeTab'],
+    permissions: ['storage', 'alarms', 'downloads', 'activeTab', 'scripting'],
+    host_permissions: ['https://chatgpt.com/*', 'https://chat.openai.com/*'],
     icons: {
       16: 'icon/16.png',
       32: 'icon/32.png',

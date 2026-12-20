@@ -93,4 +93,10 @@ export const fa: TranslationDictionary = {
   updated: 'آخرین بروزرسانی',
   created: 'ایجاد شده',
   model: 'مدل',
+  syncCurrentChat: 'بکاپ چت فعلی',
+  syncRecentChats: 'بکاپ ۲۰ چت اخیر',
+  syncing: 'در حال همگام‌سازی...',
+  syncedCountMsg: (n: number) => `${n} گفتگو با موفقیت ذخیره شد`,
+  syncFailedMsg: 'همگام‌سازی ناموفق بود. یک چت در chatgpt.com باز کنید و دوباره تلاش کنید.',
+  openChatGptHint: 'برای همگام‌سازی وارد chatgpt.com شوید',
 };

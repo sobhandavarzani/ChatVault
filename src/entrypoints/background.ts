@@ -23,6 +23,69 @@ async function syncAutoBackupAlarm(schedule: 'off' | 'daily' | 'weekly'): Promis
   });
 }
 
+async function injectScriptsIntoTab(tabId: number): Promise<void> {
+  try {
+    await browser.scripting.executeScript({
+      target: { tabId },
+      files: ['content-scripts/injected.js'],
+      world: 'MAIN',
+    });
+  } catch {
+    // Tab may be restricted or already closed
+  }
+  try {
+    await browser.scripting.executeScript({
+      target: { tabId },
+      files: ['content-scripts/content.js'],
+      world: 'ISOLATED',
+    });
+  } catch {
+    // Tab may be restricted or already closed
+  }
+}
+
+async function injectIntoExistingChatGptTabs(): Promise<void> {
+  try {
+    const tabs = await browser.tabs.query({
+      url: ['https://chatgpt.com/*', 'https://chat.openai.com/*'],
+    });
+    for (const tab of tabs) {
+      if (tab.id !== undefined) {
+        await injectScriptsIntoTab(tab.id);
+      }
+    }
+  } catch {
+    // Ignore permission or browser differences
+  }
+}
+
+async function ensureAndSyncTab(
+  tabId: number,
+  mode: 'current' | 'recent',
+  limit?: number
+): Promise<unknown> {
+  // Check if isolated content script is already responsive; if not (tab was open pre-install), inject both scripts
+  let alive = false;
+  try {
+    const ping = (await browser.tabs.sendMessage(tabId, { type: 'CONTENT_PING' })) as
+      | { ok?: boolean }
+      | undefined;
+    alive = Boolean(ping?.ok);
+  } catch {
+    alive = false;
+  }
+
+  if (!alive) {
+    await injectScriptsIntoTab(tabId);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+
+  return browser.tabs.sendMessage(tabId, {
+    type: 'CONTENT_RUN_SYNC',
+    payload: { mode, limit },
+  });
+}
+
 async function runScheduledZipExport(): Promise<{ ok: boolean; count: number }> {
   const bundles = await getAllConversationBundles();
   if (bundles.length === 0) {
@@ -52,15 +115,15 @@ function broadcastDbUpdated(conversationId?: string): void {
 /**
  * Layer 3 — Background Service Worker.
  *
- * Persists captured conversations to IndexedDB (Dexie), coordinates scheduled
- * ZIP exports via browser.alarms, and notifies open extension views.
+ * Persists captured conversations to IndexedDB (Dexie), injects into already-open
+ * ChatGPT tabs on install/update, coordinates on-demand & scheduled backups.
  */
 export default defineBackground(() => {
-  // Restore auto-backup alarm on startup / install
   browser.runtime.onInstalled.addListener(() => {
     void getExtensionSettings().then((settings) =>
       syncAutoBackupAlarm(settings.autoBackupSchedule)
     );
+    void injectIntoExistingChatGptTabs();
   });
 
   browser.runtime.onStartup.addListener(() => {
@@ -122,6 +185,14 @@ export default defineBackground(() => {
           return await runScheduledZipExport();
         }
 
+        case 'SYNC_TAB_CHAT': {
+          return await ensureAndSyncTab(
+            message.payload.tabId,
+            message.payload.mode,
+            message.payload.limit
+          );
+        }
+
         default:
           return { ok: false };
       }
@@ -131,6 +202,6 @@ export default defineBackground(() => {
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
 
-    return true; // Keep message channel open for async response
+    return true;
   });
 });

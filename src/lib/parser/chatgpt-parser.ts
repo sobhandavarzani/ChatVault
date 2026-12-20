@@ -449,10 +449,23 @@ export function parseConversationStreamTurn(
     }
   }
 
-  // Extract assembled assistant message from delta_encoding state
-  const deltaMessage = assembler.state.message as AnyRecord | undefined;
+  // Pick the best assistant message from delta_encoding snapshots (preferring visible text over thoughts/tools)
+  let deltaAssistant: AnyRecord | null = null;
+  for (const candidate of assembler.messagesById.values()) {
+    const role = (candidate?.author as AnyRecord | undefined)?.role;
+    if (role !== 'assistant') continue;
+    const contentType = (candidate?.content as AnyRecord | undefined)?.content_type;
+    if (contentType === 'thoughts') {
+      if (!deltaAssistant) deltaAssistant = candidate;
+      continue;
+    }
+    deltaAssistant = candidate;
+  }
+
+  const stateMsg = assembler.state.message as AnyRecord | undefined;
   const finalAssistantRaw =
-    (deltaMessage && deltaMessage?.author?.role === 'assistant' ? deltaMessage : null) ??
+    deltaAssistant ??
+    (stateMsg && stateMsg?.author?.role === 'assistant' ? stateMsg : null) ??
     latestClassicAssistant;
 
   if (!conversationId) {
@@ -522,11 +535,13 @@ export type InterceptedEndpointKind =
   | { kind: 'conversation_stream' }
   | { kind: 'conversation_list' }
   | { kind: 'conversation_patch'; conversationId: string }
+  | { kind: 'conversation_gen_title'; conversationId: string }
   | null;
 
-const CONV_DETAIL_REGEX = /\/backend-(?:api|anon)\/conversation\/([0-9a-f-]{8,})\/?$/i;
+const CONV_DETAIL_REGEX = /\/backend-(?:api|anon)\/conversation\/([0-9a-zA-Z_-]{8,})\/?$/i;
 const CONV_STREAM_REGEX = /\/backend-(?:api|anon)\/(?:f\/)?conversation\/?$/i;
 const CONV_LIST_REGEX = /\/backend-(?:api|anon)\/conversations\/?$/i;
+const CONV_GEN_TITLE_REGEX = /\/backend-(?:api|anon)\/conversation\/gen_title\/([0-9a-zA-Z_-]{8,})\/?$/i;
 
 export function classifyChatGptEndpoint(
   urlString: string,
@@ -546,8 +561,13 @@ export function classifyChatGptEndpoint(
     return { kind: 'conversation_stream' };
   }
 
+  const genTitleMatch = pathname.match(CONV_GEN_TITLE_REGEX);
+  if (genTitleMatch && upperMethod === 'POST') {
+    return { kind: 'conversation_gen_title', conversationId: genTitleMatch[1] };
+  }
+
   const detailMatch = pathname.match(CONV_DETAIL_REGEX);
-  if (detailMatch) {
+  if (detailMatch && detailMatch[1] !== 'gen_title' && detailMatch[1] !== 'init' && detailMatch[1] !== 'prepare') {
     if (upperMethod === 'GET') {
       return { kind: 'conversation_detail', conversationId: detailMatch[1] };
     }
