@@ -1,0 +1,140 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: "Vazirmatn", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Tahoma, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    @apply bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 antialiased;
+  }
+}
+
+/* Markdown Prose Styling */
+.cv-prose {
+  font-size: 0.94rem;
+  line-height: 1.75;
+  word-wrap: break-word;
+}
+
+.cv-prose p {
+  margin-top: 0.55rem;
+  margin-bottom: 0.55rem;
+}
+
+.cv-prose p:first-child {
+  margin-top: 0;
+}
+
+.cv-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.cv-prose h1,
+.cv-prose h2,
+.cv-prose h3,
+.cv-prose h4 {
+  font-weight: 700;
+  margin-top: 1.15rem;
+  margin-bottom: 0.5rem;
+  line-height: 1.35;
+}
+
+.cv-prose h1 { font-size: 1.35rem; }
+.cv-prose h2 { font-size: 1.18rem; }
+.cv-prose h3 { font-size: 1.05rem; }
+
+.cv-prose ul,
+.cv-prose ol {
+  margin: 0.5rem 0;
+  padding-inline-start: 1.5rem;
+}
+
+.cv-prose ul { list-style-type: disc; }
+.cv-prose ol { list-style-type: decimal; }
+
+.cv-prose li {
+  margin: 0.25rem 0;
+}
+
+.cv-prose blockquote {
+  border-inline-start: 3px solid #10b981;
+  padding-inline-start: 0.9rem;
+  margin: 0.75rem 0;
+  @apply text-zinc-600 dark:text-zinc-400 italic;
+}
+
+.cv-prose a {
+  @apply text-emerald-600 dark:text-emerald-400 underline underline-offset-2 hover:opacity-80;
+}
+
+.cv-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.85rem 0;
+  font-size: 0.88rem;
+  overflow-x: auto;
+  display: block;
+}
+
+.cv-prose th,
+.cv-prose td {
+  @apply border border-zinc-200 dark:border-zinc-700 px-3 py-1.5;
+}
+
+.cv-prose th {
+  @apply bg-zinc-100 dark:bg-zinc-800/80 font-semibold;
+}
+
+.cv-prose hr {
+  @apply border-zinc-200 dark:border-zinc-800 my-4;
+}
+
+/* Inline code */
+.cv-prose :not(pre) > code {
+  font-family: var(--font-mono);
+  direction: ltr;
+  unicode-bidi: isolate;
+  @apply bg-zinc-200/70 dark:bg-zinc-800 text-emerald-800 dark:text-emerald-300 px-1.5 py-0.5 rounded text-[0.85em];
+}
+
+/* Highlight.js dark theme tokens (GitHub Dark inspired) */
+.hljs {
+  color: #e6edf3;
+  background: transparent;
+}
+.hljs-comment,
+.hljs-quote { color: #8b949e; font-style: italic; }
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-subst { color: #ff7b72; }
+.hljs-number,
+.hljs-literal,
+.hljs-variable,
+.hljs-template-variable { color: #79c0ff; }
+.hljs-string,
+.hljs-doctag { color: #a5d6ff; }
+.hljs-title,
+.hljs-section,
+.hljs-selector-id { color: #d2a8ff; font-weight: 600; }
+.hljs-type,
+.hljs-class .hljs-title,
+.hljs-built_in { color: #ffa657; }
+.hljs-attr,
+.hljs-attribute,
+.hljs-property { color: #79c0ff; }
+.hljs-addition { color: #aff5b4; background-color: #033a16; }
+.hljs-deletion { color: #ffdcd7; background-color: #67060c; }
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+}
