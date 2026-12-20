@@ -149,7 +149,7 @@ export default function PopupApp() {
             <div className="flex items-center gap-1.5">
               <h1 className="text-sm font-bold leading-none">{t.appName}</h1>
               <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
-                v1.0
+                v{browser.runtime.getManifest().version}
               </span>
             </div>
             <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">

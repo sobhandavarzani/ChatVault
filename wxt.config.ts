@@ -10,7 +10,16 @@ export default defineConfig({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     plugins: [tailwindcss() as any],
   }),
-  manifest: {
+  manifest: ({ browser }) => ({
+    ...(browser === 'firefox' && {
+      browser_specific_settings: {
+        gecko: {
+          id: 'chatvault@sobhandavarzani.github.io',
+          strict_min_version: '140.0',
+          data_collection_permissions: { required: ['none'] },
+        },
+      },
+    }),
     name: 'ChatVault — Local ChatGPT Backup',
     short_name: 'ChatVault',
     description:
@@ -24,5 +33,5 @@ export default defineConfig({
       96: 'icon/96.png',
       128: 'icon/128.png',
     },
-  },
+  }),
 });

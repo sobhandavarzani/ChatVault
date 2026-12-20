@@ -171,6 +171,7 @@ export async function upsertStreamTurn(
       };
       if (prev && isDisplayableMessage(prev)) messageCount--;
       if (isDisplayableMessage(merged)) messageCount++;
+      messageCount = Math.max(0, messageCount);
       toWrite.push(merged);
 
       // Ensure parent's childrenIds includes this node
@@ -394,7 +395,7 @@ export async function importBackupEnvelope(
       const latest = preferExisting ? existing : incoming;
       await database.conversations.put({
         ...latest,
-        tags: [...new Set([...(existing?.tags ?? []), ...incoming.tags])],
+        tags: [...new Set([...(existing?.tags ?? []), ...(incoming.tags ?? [])])],
         messageCount,
       });
       importedConversations++;
