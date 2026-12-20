@@ -79,21 +79,23 @@ export default function DashboardApp() {
   const [exportingZip, setExportingZip] = useState(false);
 
   const exportMenuRef = useRef<HTMLDivElement>(null);
-  const searchEngineRef = useRef(new LocalSearchIndex());
 
   // Reactive queries against IndexedDB
   const conversations = useLiveQuery(
     () => db.conversations.orderBy('updatedAt').reverse().toArray(),
     []
   );
-  const allMessages = useLiveQuery(() => db.messages.toArray(), []);
-
-  // Rebuild MiniSearch full-text index whenever DB changes
-  const searchIndexVersion = useMemo(() => {
-    if (!conversations || !allMessages) return 0;
-    searchEngineRef.current.rebuild(conversations, allMessages);
-    return conversations.length + allMessages.length + (settings.lastSyncAt ?? 0);
-  }, [conversations, allMessages, settings.lastSyncAt]);
+  const searching = Boolean(searchQuery.trim());
+  const allMessages = useLiveQuery(
+    async () => searching ? db.nodes.toArray() : undefined,
+    [searching]
+  );
+  const searchIndex = useMemo(() => {
+    if (!searching || !conversations || !allMessages) return null;
+    const index = new LocalSearchIndex();
+    index.rebuild(conversations, allMessages);
+    return index;
+  }, [searching, conversations, allMessages]);
 
   // Listen for hash changes
   useEffect(() => {
@@ -132,11 +134,10 @@ export default function DashboardApp() {
   }, [conversations]);
 
   // Full-text search hits
-  const searchHits = useMemo(() => {
-    void searchIndexVersion;
-    if (!searchQuery.trim()) return null;
-    return searchEngineRef.current.search(searchQuery);
-  }, [searchQuery, searchIndexVersion]);
+  const searchHits = useMemo(
+    () => searchIndex?.search(searchQuery, Infinity) ?? null,
+    [searchQuery, searchIndex]
+  );
 
   // Filtered sidebar conversation list
   const filteredConversations = useMemo(() => {
@@ -172,27 +173,25 @@ export default function DashboardApp() {
     [conversations, selectedId]
   );
 
-  const activeMessages = useLiveQuery(
-    async () => {
-      if (!selectedId) return [];
-      return db.messages.where('conversationId').equals(selectedId).toArray();
-    },
-    [selectedId],
-    []
-  );
+  const loaded = useLiveQuery(async () => {
+    if (!selectedId) return null;
+    const messages = await db.nodes.where('conversationId').equals(selectedId).toArray();
+    return { id: selectedId, messages };
+  }, [selectedId]);
+
+  // A live query can retain the previous result while a new selection loads.
+  const activeBundle: ConversationBundle | null = useMemo(() => {
+    if (!activeConversation || loaded?.id !== activeConversation.id) return null;
+    return { conversation: activeConversation, messages: loaded.messages };
+  }, [activeConversation, loaded]);
 
   const activeThread = useMemo(() => {
-    if (!activeConversation) return [];
+    if (!activeBundle) return [];
     return reconstructActiveThread(
-      activeMessages,
-      activeLeafOverride ?? activeConversation.currentNodeId
+      activeBundle.messages,
+      activeLeafOverride ?? activeBundle.conversation.currentNodeId
     );
-  }, [activeConversation, activeMessages, activeLeafOverride]);
-
-  const activeBundle: ConversationBundle | null = useMemo(() => {
-    if (!activeConversation) return null;
-    return { conversation: activeConversation, messages: activeMessages };
-  }, [activeConversation, activeMessages]);
+  }, [activeBundle, activeLeafOverride]);
 
   const handleSelectConversation = (id: string) => {
     setSelectedId(id);

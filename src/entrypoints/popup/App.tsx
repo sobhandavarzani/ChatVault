@@ -44,7 +44,7 @@ export default function PopupApp() {
   const stats = useLiveQuery(async () => {
     const [conversationCount, messageCount, recent] = await Promise.all([
       db.conversations.count(),
-      db.messages.count(),
+      db.nodes.count(),
       db.conversations.orderBy('updatedAt').reverse().limit(4).toArray(),
     ]);
     return { conversationCount, messageCount, recent };

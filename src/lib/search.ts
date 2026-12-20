@@ -5,6 +5,7 @@ import { isDisplayableMessage } from './tree';
 export interface SearchDocument {
   id: string;
   conversationId: string;
+  messageId?: string;
   title: string;
   content: string;
   role: string;
@@ -29,7 +30,7 @@ export class LocalSearchIndex {
   constructor() {
     this.engine = new MiniSearch<SearchDocument>({
       fields: ['title', 'content', 'tags'],
-      storeFields: ['conversationId', 'title', 'role'],
+      storeFields: ['conversationId', 'messageId'],
       // Unicode-aware tokenizer so Persian/Arabic words and code identifiers are indexed cleanly
       tokenize: (text) =>
         text
@@ -67,10 +68,11 @@ export class LocalSearchIndex {
 
     for (const msg of messages) {
       if (!isDisplayableMessage(msg)) continue;
-      const docId = `msg:${msg.id}`;
+      const docId = JSON.stringify([msg.conversationId, msg.id]);
       docs.push({
         id: docId,
         conversationId: msg.conversationId,
+        messageId: msg.id,
         title: titleByConv.get(msg.conversationId) ?? '',
         content: msg.content,
         role: msg.role,
@@ -93,19 +95,14 @@ export class LocalSearchIndex {
     const results = this.engine.search(trimmed);
     for (const res of results) {
       const convId = String(res.conversationId);
-      const existing = byConversation.get(convId);
-      const rawText = this.contentById.get(String(res.id)) ?? '';
-      const isMessage = String(res.id).startsWith('msg:');
-      const snippet = buildSnippet(rawText, trimmed);
-
-      if (!existing || res.score > existing.score) {
-        byConversation.set(convId, {
-          conversationId: convId,
-          messageId: isMessage ? String(res.id).slice(4) : undefined,
-          snippet,
-          score: res.score,
-        });
-      }
+      // MiniSearch returns highest scores first. Only build one snippet per chat.
+      if (byConversation.has(convId)) continue;
+      byConversation.set(convId, {
+        conversationId: convId,
+        messageId: res.messageId,
+        snippet: buildSnippet(this.contentById.get(String(res.id)) ?? '', trimmed),
+        score: res.score,
+      });
 
       if (byConversation.size >= limit) break;
     }

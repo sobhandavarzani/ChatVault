@@ -1,4 +1,4 @@
-import Dexie, { type EntityTable } from 'dexie';
+import Dexie, { type Table, type EntityTable } from 'dexie';
 import {
   DEFAULT_SETTINGS,
   type AppSetting,
@@ -11,11 +11,11 @@ import {
   type ParsedConversationPayload,
   type StreamTurnPayload,
 } from './types';
-import { countDisplayableMessages } from './tree';
+import { countDisplayableMessages, isDisplayableMessage } from './tree';
 
 export class ChatBackupDB extends Dexie {
   conversations!: EntityTable<Conversation, 'id'>;
-  messages!: EntityTable<MessageNode, 'id'>;
+  nodes!: Table<MessageNode, [string, string]>;
   settings!: EntityTable<AppSetting, 'key'>;
 
   constructor(name = 'ChatGPTLocalBackup') {
@@ -32,10 +32,72 @@ export class ChatBackupDB extends Dexie {
       // Key-value local settings store
       settings: 'key',
     });
+
+    // IndexedDB requires a new store to change the primary key. Copy in
+    // bounded batches before dropping the original store in the same upgrade.
+    this.version(2).stores({
+      nodes: '[conversationId+id], conversationId, [conversationId+createdAt]',
+    }).upgrade(async (tx) => {
+      const legacy = tx.table<MessageNode, string>('messages');
+      const counts = new Map<string, number>();
+      let batch = await legacy.orderBy('id').limit(500).toArray();
+      while (batch.length) {
+        await tx.table('nodes').bulkAdd(batch);
+        for (const node of batch) {
+          if (isDisplayableMessage(node)) {
+            counts.set(node.conversationId, (counts.get(node.conversationId) ?? 0) + 1);
+          }
+        }
+        batch = await legacy.where('id').above(batch[batch.length - 1].id).limit(500).toArray();
+      }
+      await tx.table<Conversation>('conversations').toCollection().modify((conv) => {
+        conv.messageCount = counts.get(conv.id) ?? 0;
+      });
+    });
+    this.version(3).stores({ messages: null });
   }
 }
 
 export const db = new ChatBackupDB();
+
+async function mergeSnapshotMessages(
+  payload: ParsedConversationPayload,
+  database: ChatBackupDB,
+  preferExisting = false
+) {
+  const existingMsgs = await database.nodes
+    .where('conversationId')
+    .equals(payload.conversation.id)
+    .toArray();
+  const existingMsgMap = new Map(existingMsgs.map((m) => [m.id, m]));
+
+  const mergedMessages: MessageNode[] = payload.messages.map((incoming) => {
+    if (incoming.conversationId !== payload.conversation.id) {
+      throw new Error('Message belongs to another conversation.');
+    }
+    const prev = existingMsgMap.get(incoming.id);
+    if (!prev) return incoming;
+    const [older, newer] = preferExisting ? [incoming, prev] : [prev, incoming];
+    const childrenSet = new Set([...prev.childrenIds, ...incoming.childrenIds]);
+    return {
+      ...older,
+      ...newer,
+      content: newer.content || older.content,
+      childrenIds: Array.from(childrenSet),
+      metadata: {
+        ...older.metadata,
+        ...newer.metadata,
+      },
+    };
+  });
+
+  if (mergedMessages.length > 0) {
+    await database.nodes.bulkPut(mergedMessages);
+  }
+
+  for (const node of mergedMessages) existingMsgMap.set(node.id, node);
+  return countDisplayableMessages([...existingMsgMap.values()]);
+}
 
 /**
  * Upserts a full conversation snapshot (e.g. from GET /backend-api/conversation/:id).
@@ -47,50 +109,21 @@ export async function upsertFullConversation(
 ): Promise<Conversation> {
   const now = Date.now();
 
-  return database.transaction('rw', database.conversations, database.messages, database.settings, async () => {
+  return database.transaction('rw', database.conversations, database.nodes, database.settings, async () => {
     const existingConv = await database.conversations.get(payload.conversation.id);
-    const existingMsgs = await database.messages
-      .where('conversationId')
-      .equals(payload.conversation.id)
-      .toArray();
-    const existingMsgMap = new Map(existingMsgs.map((m) => [m.id, m]));
-
-    const mergedMessages: MessageNode[] = payload.messages.map((incoming) => {
-      const prev = existingMsgMap.get(incoming.id);
-      if (!prev) return incoming;
-      const childrenSet = new Set([...prev.childrenIds, ...incoming.childrenIds]);
-      return {
-        ...prev,
-        ...incoming,
-        content: incoming.content || prev.content,
-        childrenIds: Array.from(childrenSet),
-        metadata: {
-          ...prev.metadata,
-          ...incoming.metadata,
-        },
-      };
-    });
-
-    if (mergedMessages.length > 0) {
-      await database.messages.bulkPut(mergedMessages);
-    }
-
-    const allMessages = await database.messages
-      .where('conversationId')
-      .equals(payload.conversation.id)
-      .toArray();
+    const messageCount = await mergeSnapshotMessages(payload, database);
 
     const conversation: Conversation = {
       id: payload.conversation.id,
       title: payload.conversation.title || existingConv?.title || 'Untitled Chat',
       createdAt: payload.conversation.createdAt || existingConv?.createdAt || now,
-      updatedAt: Math.max(payload.conversation.updatedAt || 0, existingConv?.updatedAt || 0, now),
+      updatedAt: Math.max(payload.conversation.updatedAt || 0, existingConv?.updatedAt || 0) || now,
       lastSyncedAt: now,
       currentNodeId: payload.conversation.currentNodeId || existingConv?.currentNodeId || '',
       modelSlug: payload.conversation.modelSlug ?? existingConv?.modelSlug,
       isArchived: payload.conversation.isArchived ?? existingConv?.isArchived ?? false,
       tags: existingConv?.tags ?? payload.conversation.tags ?? [],
-      messageCount: countDisplayableMessages(allMessages),
+      messageCount,
     };
 
     await database.conversations.put(conversation);
@@ -110,12 +143,19 @@ export async function upsertStreamTurn(
 ): Promise<Conversation> {
   const now = Date.now();
 
-  return database.transaction('rw', database.conversations, database.messages, database.settings, async () => {
+  return database.transaction('rw', database.conversations, database.nodes, database.settings, async () => {
     const existingConv = await database.conversations.get(turn.conversationId);
+    if (turn.userMessage && turn.userMessage.id === turn.assistantMessage?.id) {
+      throw new Error('Duplicate message ID in stream turn.');
+    }
     const toWrite: MessageNode[] = [];
+    let messageCount = existingConv?.messageCount ?? 0;
 
     const mergeNode = async (incoming: MessageNode) => {
-      const prev = await database.messages.get(incoming.id);
+      if (incoming.conversationId !== turn.conversationId) {
+        throw new Error('Message belongs to another conversation.');
+      }
+      const prev = await database.nodes.get([turn.conversationId, incoming.id]);
       const childrenIds = Array.from(
         new Set([...(prev?.childrenIds ?? []), ...incoming.childrenIds])
       );
@@ -129,6 +169,8 @@ export async function upsertStreamTurn(
           ...incoming.metadata,
         },
       };
+      if (prev && isDisplayableMessage(prev)) messageCount--;
+      if (isDisplayableMessage(merged)) messageCount++;
       toWrite.push(merged);
 
       // Ensure parent's childrenIds includes this node
@@ -139,7 +181,7 @@ export async function upsertStreamTurn(
             parentInBatch.childrenIds.push(merged.id);
           }
         } else {
-          const parentInDb = await database.messages.get(merged.parentId);
+          const parentInDb = await database.nodes.get([turn.conversationId, merged.parentId]);
           if (parentInDb && !parentInDb.childrenIds.includes(merged.id)) {
             toWrite.push({
               ...parentInDb,
@@ -158,13 +200,8 @@ export async function upsertStreamTurn(
     }
 
     if (toWrite.length > 0) {
-      await database.messages.bulkPut(toWrite);
+      await database.nodes.bulkPut(toWrite);
     }
-
-    const allMessages = await database.messages
-      .where('conversationId')
-      .equals(turn.conversationId)
-      .toArray();
 
     const fallbackTitle =
       turn.title ||
@@ -190,7 +227,7 @@ export async function upsertStreamTurn(
         existingConv?.modelSlug,
       isArchived: existingConv?.isArchived ?? false,
       tags: existingConv?.tags ?? [],
-      messageCount: countDisplayableMessages(allMessages),
+      messageCount,
     };
 
     await database.conversations.put(conversation);
@@ -236,7 +273,7 @@ export async function getConversationBundle(
   const conversation = await database.conversations.get(conversationId);
   if (!conversation) return null;
 
-  const messages = await database.messages
+  const messages = await database.nodes
     .where('[conversationId+createdAt]')
     .between([conversationId, Dexie.minKey], [conversationId, Dexie.maxKey])
     .toArray();
@@ -248,7 +285,7 @@ export async function getAllConversationBundles(
   database: ChatBackupDB = db
 ): Promise<ConversationBundle[]> {
   const conversations = await database.conversations.orderBy('updatedAt').reverse().toArray();
-  const allMessages = await database.messages.toArray();
+  const allMessages = await database.nodes.toArray();
 
   const grouped = new Map<string, MessageNode[]>();
   for (const msg of allMessages) {
@@ -267,8 +304,8 @@ export async function deleteConversation(
   conversationId: string,
   database: ChatBackupDB = db
 ): Promise<void> {
-  await database.transaction('rw', database.conversations, database.messages, async () => {
-    await database.messages.where('conversationId').equals(conversationId).delete();
+  await database.transaction('rw', database.conversations, database.nodes, async () => {
+    await database.nodes.where('conversationId').equals(conversationId).delete();
     await database.conversations.delete(conversationId);
   });
 }
@@ -328,7 +365,7 @@ export async function getDatabaseStats(database: ChatBackupDB = db): Promise<{
 }> {
   const [conversationCount, messageCount, settings] = await Promise.all([
     database.conversations.count(),
-    database.messages.count(),
+    database.nodes.count(),
     getExtensionSettings(database),
   ]);
 
@@ -347,13 +384,19 @@ export async function importBackupEnvelope(
   let importedConversations = 0;
   let importedMessages = 0;
 
-  await database.transaction('rw', database.conversations, database.messages, async () => {
+  await database.transaction('rw', database.conversations, database.nodes, async () => {
     for (const bundle of envelope.conversations) {
       if (!bundle?.conversation?.id || !Array.isArray(bundle.messages)) continue;
-      await database.conversations.put(bundle.conversation);
-      if (bundle.messages.length > 0) {
-        await database.messages.bulkPut(bundle.messages);
-      }
+      const existing = await database.conversations.get(bundle.conversation.id);
+      const incoming = bundle.conversation;
+      const preferExisting = !!existing && existing.updatedAt > incoming.updatedAt;
+      const messageCount = await mergeSnapshotMessages(bundle, database, preferExisting);
+      const latest = preferExisting ? existing : incoming;
+      await database.conversations.put({
+        ...latest,
+        tags: [...new Set([...(existing?.tags ?? []), ...incoming.tags])],
+        messageCount,
+      });
       importedConversations++;
       importedMessages += bundle.messages.length;
     }
@@ -363,8 +406,8 @@ export async function importBackupEnvelope(
 }
 
 export async function clearAllBackups(database: ChatBackupDB = db): Promise<void> {
-  await database.transaction('rw', database.conversations, database.messages, async () => {
-    await database.messages.clear();
+  await database.transaction('rw', database.conversations, database.nodes, async () => {
+    await database.nodes.clear();
     await database.conversations.clear();
   });
 }
