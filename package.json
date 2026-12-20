@@ -1,6 +1,6 @@
 {
   "name": "chatgpt-local-backup",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Local-first, zero-telemetry, open-source browser extension for real-time ChatGPT conversation backup, offline viewing, and context handoff.",
   "license": "MIT",
   "type": "module",
